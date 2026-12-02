@@ -139,7 +139,7 @@ class ReiTransfer(private val debug: (String) -> Unit = {}) {
             // The item is already out of the inventory at this point, so it has to go back —
             // returning here without stowing it, as REI's own handler does, destroys it.
             if (!dump(player, available, inventorySlots) && !player.inventory.add(available)) {
-                player.drop(available, false)
+                player.drop(available, false, net.minecraft.util.Prediction.SERVER_ONLY)
             }
             return false
         }

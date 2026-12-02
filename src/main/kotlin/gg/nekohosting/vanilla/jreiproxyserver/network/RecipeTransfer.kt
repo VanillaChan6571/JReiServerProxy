@@ -260,7 +260,7 @@ class RecipeTransfer(private val logger: Logger) {
         for (stack in stacks) {
             val remainder = stowItem(player, inventorySlots, stack)
             if (!remainder.isEmpty && !player.inventory.add(remainder)) {
-                player.drop(remainder, false)
+                player.drop(remainder, false, net.minecraft.util.Prediction.SERVER_ONLY)
             }
         }
     }

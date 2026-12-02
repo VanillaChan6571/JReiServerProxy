@@ -20,6 +20,15 @@ recipe-sync:
   # Re-encode and resend after a datapack reload (/reload, /minecraft:reload).
   on-datapack-reload: true
 
+  # Recipe payloads contain server-version registry ids and are unsafe on other client versions.
+  # auto: with Velocity or Bungee forwarding, require ViaVersion's vv:proxy_details message;
+  #       otherwise compare Paper's connection protocol to the server protocol.
+  # proxy: always require vv:proxy_details (use if proxy forwarding is not detected).
+  # direct: compare Paper's connection protocol (only for direct connections).
+  # On a Velocity proxy, enable ViaVersion's send-player-details setting. Without that message,
+  # recipe sync is skipped for every player rather than risking a client disconnect.
+  client-protocol-mode: auto
+
   # Who is sent the full vanilla recipe book.
   # REI does not read the channel JEI uses; it builds its list from the recipe book, so it needs
   # this instead. The visible side effect is that the vanilla recipe book lists everything as

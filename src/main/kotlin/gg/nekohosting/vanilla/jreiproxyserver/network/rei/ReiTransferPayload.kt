@@ -3,6 +3,9 @@ package gg.nekohosting.vanilla.jreiproxyserver.network.rei
 import net.minecraft.core.RegistryAccess
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.NbtOps
+import net.minecraft.network.RegistryFriendlyByteBuf
+import net.minecraft.network.codec.ByteBufCodecs
+import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.item.ItemStack
 
@@ -63,6 +66,21 @@ data class ReiTransferRequest(
  */
 object ReiTransferPayload {
 
+    internal data class WireRequest(val stacked: Boolean, val data: CompoundTag)
+
+    /** Reads the body after Architectury's split frame has been removed. */
+    internal fun read(buf: RegistryFriendlyByteBuf, legacy: Boolean): WireRequest {
+        if (legacy) {
+            val length = buf.readVarInt()
+            require(length == buf.readableBytes()) { "Invalid legacy REI transfer envelope" }
+        }
+        Identifier.STREAM_CODEC.decode(buf) // The slot list carries the transfer layout.
+        val stacked = buf.readBoolean()
+        val data = ByteBufCodecs.COMPOUND_TAG.decode(buf)
+        require(!buf.isReadable) { "Trailing REI transfer data" }
+        return WireRequest(stacked, data)
+    }
+
     /** REI's protocol version. A mismatch means the client is speaking a shape we do not know. */
     private const val SUPPORTED_VERSION = 1
 
@@ -70,7 +88,7 @@ object ReiTransferPayload {
     private const val VANILLA_SLOT_ID = "roughlyenoughitems:vanilla"
     private const val PLAYER_SLOT_ID = "roughlyenoughitems:player"
 
-    fun decode(data: CompoundTag, registries: RegistryAccess): ReiTransferRequest {
+    fun decode(data: CompoundTag, registries: RegistryAccess, legacy: Boolean = false): ReiTransferRequest {
         val version = data.getInt("Version").orElse(-1)
         check(version == SUPPORTED_VERSION) {
             "Server and client REI protocol version mismatch! Server: $SUPPORTED_VERSION, Client: $version"
@@ -87,7 +105,9 @@ object ReiTransferPayload {
                 val entryTag = entry as? CompoundTag ?: return@mapNotNull null
                 if (entryTag.getString("type").orElse("") != ITEM_ENTRY_TYPE) return@mapNotNull null
                 val value = entryTag.get("value") ?: return@mapNotNull null
-                ItemStack.CODEC.parse(ops, value).result().orElse(null)
+                ItemStack.CODEC.parse(ops, value).result().orElse(null)?.let { stack ->
+                    if (legacy) LegacyItemStackCodec.restoreDisplayStack(stack) else stack
+                }
             }
             ReiInput(index, stacks)
         }

@@ -36,6 +36,7 @@ class ReiDisplaySyncEncoder(
     private val registries: RegistryAccess,
     private val logger: Logger,
     private val slotContext: ContextMap,
+    private val itemWriter: (RegistryFriendlyByteBuf, ItemStack) -> Unit = ItemStack.OPTIONAL_STREAM_CODEC::encode,
 ) {
 
     data class Result(
@@ -82,7 +83,7 @@ class ReiDisplaySyncEncoder(
             val content = registries.newBuf()
             try {
                 content.writeIdentifier(Identifier.parse(display.serializerId))
-                display.encode(content)
+                display.encode(content, itemWriter)
                 encoded.add(display.serializerId to content.copyBytes())
             } catch (e: Exception) {
                 skipped++
@@ -246,7 +247,7 @@ class ReiDisplaySyncEncoder(
 
     private sealed interface WireDisplay {
         val serializerId: String
-        fun encode(buf: RegistryFriendlyByteBuf)
+        fun encode(buf: RegistryFriendlyByteBuf, itemWriter: (RegistryFriendlyByteBuf, ItemStack) -> Unit)
     }
 
     private data class BasicDisplay(
@@ -256,9 +257,9 @@ class ReiDisplaySyncEncoder(
         val location: Identifier,
         val suffix: (RegistryFriendlyByteBuf) -> Unit = {},
     ) : WireDisplay {
-        override fun encode(buf: RegistryFriendlyByteBuf) {
-            writeReiIngredients(buf, inputs)
-            writeReiIngredients(buf, outputs)
+        override fun encode(buf: RegistryFriendlyByteBuf, itemWriter: (RegistryFriendlyByteBuf, ItemStack) -> Unit) {
+            writeReiIngredients(buf, inputs, itemWriter)
+            writeReiIngredients(buf, outputs, itemWriter)
             writeOptionalIdentifier(buf, location)
             suffix(buf)
         }
@@ -272,9 +273,9 @@ class ReiDisplaySyncEncoder(
         val type: Int,
         val pattern: Holder<TrimPattern>? = null,
     ) : WireDisplay {
-        override fun encode(buf: RegistryFriendlyByteBuf) {
-            writeReiIngredients(buf, inputs)
-            writeReiIngredients(buf, outputs)
+        override fun encode(buf: RegistryFriendlyByteBuf, itemWriter: (RegistryFriendlyByteBuf, ItemStack) -> Unit) {
+            writeReiIngredients(buf, inputs, itemWriter)
+            writeReiIngredients(buf, outputs, itemWriter)
             buf.writeBoolean(true)
             buf.writeVarInt(type)
             writeOptionalIdentifier(buf, location)
@@ -303,14 +304,18 @@ class ReiDisplaySyncEncoder(
 
 private val REI_ITEM_ENTRY_TYPE: Identifier = Identifier.withDefaultNamespace("item")
 
-private fun writeReiIngredients(buf: RegistryFriendlyByteBuf, ingredients: List<List<ItemStack>>) {
+private fun writeReiIngredients(
+    buf: RegistryFriendlyByteBuf,
+    ingredients: List<List<ItemStack>>,
+    itemWriter: (RegistryFriendlyByteBuf, ItemStack) -> Unit,
+) {
     buf.writeVarInt(ingredients.size)
     for (ingredient in ingredients) {
         buf.writeVarInt(ingredient.size)
         for (stack in ingredient) {
             // EntryStack's discriminator precedes the value codec.
             buf.writeIdentifier(REI_ITEM_ENTRY_TYPE)
-            ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, stack)
+            itemWriter(buf, stack)
         }
     }
 }

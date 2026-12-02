@@ -108,6 +108,15 @@ class RecipeSyncService(
     fun sync(player: Player): SyncResult {
         val config = plugin.pluginConfig
         if (!config.syncEnabled) return SyncResult(LoaderChannel.NONE, 0, 0)
+        val clientProtocol = plugin.clientProtocolGate.clientProtocol(player)
+        val serverProtocol = plugin.clientProtocolGate.serverProtocol()
+        if (!canSyncRecipes(clientProtocol, serverProtocol)) {
+            if (clientProtocol == LEGACY_1_21_10_PROTOCOL) {
+                return syncLegacy773(player)
+            }
+            plugin.clientProtocolGate.logUnsupported(player, clientProtocol, serverProtocol)
+            return SyncResult(LoaderChannel.NONE, 0, 0)
+        }
 
         val handle = player.nms
         val channel = loaderChannel(player)
@@ -228,4 +237,59 @@ class RecipeSyncService(
 
     private fun buildTagsPacket(): ClientboundUpdateTagsPacket =
         ClientboundUpdateTagsPacket(TagNetworkSerialization.serializeTagsToNetwork(minecraftServer.registries()))
+
+    private fun syncLegacy773(player: Player): SyncResult {
+        val handle = player.nms
+        val fabric = cache.legacyFabricPayload
+        val channel = loaderChannel(player)
+        var recipes = 0
+        if (channel == LoaderChannel.FABRIC && fabric.recipes > 0) {
+            handle.sendRawPayload(Channels.Loader.FABRIC_RECIPE_SYNC, fabric.bytes)
+            recipes = fabric.recipes
+            fabricCount.incrementAndGet()
+        } else if (channel == LoaderChannel.NEOFORGE && cache.legacyNeoForgePayload.recipes > 0) {
+            val payload = cache.legacyNeoForgePayload
+            handle.sendPacket(buildTagsPacket())
+            handle.sendRawPayload(Channels.Loader.NEOFORGE_RECIPE_CONTENT, payload.bytes)
+            recipes = payload.recipes
+            neoForgeCount.incrementAndGet()
+        }
+
+        var reiDisplays = 0
+        if (shouldSendReiDisplays(player)) {
+            val payload = cache.legacyReiDisplayPayload
+            if (payload.displays > 0) {
+                val frames = ReiSplitPacketFramer.frame(Channels.Rei.SYNC_DISPLAYS, payload.bytes)
+                frames.forEach { handle.sendRawPayload(Channels.Rei.SYNC_DISPLAYS, it) }
+                reiDisplays = payload.displays
+                reiDisplayCount.incrementAndGet()
+            }
+        }
+
+        // NeoForge 21.10 treats a vanilla update-recipes packet from a non-NeoForge
+        // connection as an empty recipe map, replacing the map just received above.
+        // Its own recipe-content handler already raises RecipesReceivedEvent for JEI.
+        if (plugin.pluginConfig.triggerRecipeUpdate && recipes > 0 && channel == LoaderChannel.FABRIC) {
+            handle.sendPacket(cache.buildRecipeUpdatePacket())
+        }
+        if (plugin.pluginConfig.debug) {
+            plugin.logger.info(
+                "[debug] ${player.name}: protocol 773 sync sent $recipes $channel recipes and " +
+                    "$reiDisplays REI displays (${cache.legacyReiDisplayPayload.skippedDisplays} " +
+                    "REI displays with unsupported items/components skipped)"
+            )
+        }
+        if (recipes == 0 && reiDisplays == 0) {
+            plugin.clientProtocolGate.logUnsupported(player, LEGACY_1_21_10_PROTOCOL, plugin.clientProtocolGate.serverProtocol())
+        }
+        val result = SyncResult(channel, recipes, 0, reiDisplays)
+        if (plugin.pluginConfig.notifyPlayer && result.sentAnything) {
+            player.sendMessage(plugin.localeManager.component("sync.player-notice"))
+        }
+        return result
+    }
+
+    private companion object {
+        const val LEGACY_1_21_10_PROTOCOL = 773
+    }
 }

@@ -6,15 +6,14 @@ import gg.nekohosting.vanilla.jreiproxyserver.nms.minecraftServer
 import gg.nekohosting.vanilla.jreiproxyserver.nms.newBuf
 import gg.nekohosting.vanilla.jreiproxyserver.nms.nms
 import gg.nekohosting.vanilla.jreiproxyserver.network.rei.NotEnoughMaterialsException
+import gg.nekohosting.vanilla.jreiproxyserver.network.rei.LegacyItemStackCodec
+import gg.nekohosting.vanilla.jreiproxyserver.network.rei.LegacyReiCheatCodec
 import gg.nekohosting.vanilla.jreiproxyserver.network.rei.ReiTransfer
 import gg.nekohosting.vanilla.jreiproxyserver.network.rei.ReiTransferPayload
 import gg.nekohosting.vanilla.jreiproxyserver.network.rei.SplitPacketAssembler
 import gg.nekohosting.vanilla.jreiproxyserver.nms.readBuf
 import net.minecraft.ChatFormatting
-import net.minecraft.nbt.CompoundTag
 import net.minecraft.network.RegistryFriendlyByteBuf
-import net.minecraft.network.codec.ByteBufCodecs
-import net.minecraft.resources.Identifier
 import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvents
@@ -42,6 +41,15 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
     override fun onPluginMessageReceived(channel: String, player: Player, message: ByteArray) {
         // Plugin messages are dispatched on the main thread, so the container can be touched here.
         try {
+            // A plugin message bypasses ViaBackwards' vanilla item translation. Never decode an
+            // unknown client's item ids with this server's codec.
+            val protocol = plugin.clientProtocolGate.clientProtocol(player)
+            if (protocol != plugin.clientProtocolGate.serverProtocol() && protocol != 773) {
+                if (plugin.pluginConfig.debug) {
+                    plugin.logger.info("[debug] ${player.name}: ignored $channel from unsupported protocol $protocol")
+                }
+                return
+            }
             when (channel) {
                 Channels.Jei.REQUEST_CHEAT_PERMISSION -> sendCheatPermission(player)
                 Channels.Jei.DELETE_PLAYER_ITEM -> onDeleteItem(player, message, optional = false)
@@ -69,7 +77,7 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
                         Channels.Rei.DELETE_ITEM -> onReiDeleteItem(player)
                         Channels.Rei.CREATE_ITEM -> onReiCreateItem(player, body, toCursor = false)
                         Channels.Rei.CREATE_ITEM_GRAB -> onReiCreateItem(player, body, toCursor = true)
-                        Channels.Rei.CREATE_ITEM_HOTBAR -> onSetHotbarItem(player, body, optional = true)
+                        Channels.Rei.CREATE_ITEM_HOTBAR -> onSetHotbarItem(player, body, optional = true, rei = true)
                         Channels.Rei.MOVE_ITEMS -> onReiRecipeTransfer(player, body)
                     }
                 }
@@ -139,7 +147,9 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
     private fun onDeleteItem(player: Player, message: ByteArray, optional: Boolean) {
         if (!hasCheatPermission(player)) return denyCheat(player)
 
-        val carried = readItemStack(message, optional)
+        val carried = if (plugin.clientProtocolGate.clientProtocol(player) == 773) {
+            readLegacyItemStack(message)
+        } else readItemStack(message, optional)
         val handle = player.nms
         val menu = handle.containerMenu
         val held = menu.carried
@@ -166,9 +176,14 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
 
         val buf = registryBuf(message)
         try {
-            val stack = ItemStack.STREAM_CODEC.decode(buf)
+            val stack = if (plugin.clientProtocolGate.clientProtocol(player) == 773) {
+                LegacyItemStackCodec.read(buf)
+            } else ItemStack.STREAM_CODEC.decode(buf)
             // GiveMode: 0 = INVENTORY, 1 = MOUSE_PICKUP.
-            val toCursor = buf.readVarInt() == 1
+            val mode = buf.readVarInt()
+            require(mode == 0 || mode == 1) { "Unknown JEI give mode $mode" }
+            require(!buf.isReadable) { "Trailing JEI give data" }
+            val toCursor = mode == 1
             give(player.nms, stack, toCursor)
         } finally {
             buf.release()
@@ -178,7 +193,9 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
     private fun onReiCreateItem(player: Player, message: ByteArray, toCursor: Boolean) {
         if (!hasCheatPermission(player)) return denyCheat(player)
 
-        val stack = readItemStack(message, optional = true)
+        val stack = if (plugin.clientProtocolGate.clientProtocol(player) == 773) {
+            readLegacyReiItemStack(message)
+        } else readItemStack(message, optional = true)
         give(player.nms, stack, toCursor)
     }
 
@@ -207,22 +224,27 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
         } else {
             val copy = stack.copy()
             if (!handle.inventory.add(copy)) {
-                handle.drop(copy, false)
+                handle.drop(copy, false, net.minecraft.util.Prediction.SERVER_ONLY)
             }
             handle.inventoryMenu.broadcastChanges()
             notifyGive(handle, stack.copy())
         }
     }
 
-    private fun onSetHotbarItem(player: Player, message: ByteArray, optional: Boolean) {
+    private fun onSetHotbarItem(player: Player, message: ByteArray, optional: Boolean, rei: Boolean = false) {
         if (!hasCheatPermission(player)) return denyCheat(player)
 
         val buf = registryBuf(message)
         val stack: ItemStack
         val slot: Int
         try {
-            stack = if (optional) ItemStack.OPTIONAL_STREAM_CODEC.decode(buf) else ItemStack.STREAM_CODEC.decode(buf)
+            stack = if (rei && plugin.clientProtocolGate.clientProtocol(player) == 773) {
+                LegacyReiCheatCodec.read(buf)
+            } else if (plugin.clientProtocolGate.clientProtocol(player) == 773) {
+                LegacyItemStackCodec.read(buf)
+            } else if (optional) ItemStack.OPTIONAL_STREAM_CODEC.decode(buf) else ItemStack.STREAM_CODEC.decode(buf)
             slot = buf.readVarInt()
+            require(!buf.isReadable) { "Trailing hotbar item data" }
         } finally {
             buf.release()
         }
@@ -246,7 +268,7 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
     /** Logs the cheat the same way `/give` does, so it lands in the server log and admin feed. */
     private fun notifyGive(handle: ServerPlayer, stack: ItemStack) {
         handle.createCommandSourceStack().sendSuccess(
-            {
+            java.util.function.Supplier<net.minecraft.network.chat.Component> {
                 Component.translatable(
                     "commands.give.success.single",
                     stack.count,
@@ -300,19 +322,16 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
 
         val registries = minecraftServer.registryAccess()
         val buf = registryBuf(message)
-        val stacked: Boolean
-        val data: CompoundTag
-        try {
-            Identifier.STREAM_CODEC.decode(buf) // recipe category; the slots carry all we need
-            stacked = buf.readBoolean()
-            data = ByteBufCodecs.COMPOUND_TAG.decode(buf)
+        val legacy = plugin.clientProtocolGate.clientProtocol(player) == 773
+        val (stacked, data) = try {
+            ReiTransferPayload.read(buf, legacy)
         } finally {
             buf.release()
         }
 
         val handle = player.nms
         try {
-            val request = ReiTransferPayload.decode(data, registries)
+            val request = ReiTransferPayload.decode(data, registries, legacy)
             if (plugin.pluginConfig.debug) {
                 plugin.logger.info(
                     "[rei] transfer from ${player.name}: stacked=$stacked, " +
@@ -360,6 +379,28 @@ class ViewerPacketListener(private val plugin: JReiProxyServer) : PluginMessageL
         val buf = registryBuf(message)
         return try {
             if (optional) ItemStack.OPTIONAL_STREAM_CODEC.decode(buf) else ItemStack.STREAM_CODEC.decode(buf)
+        } finally {
+            buf.release()
+        }
+    }
+
+    private fun readLegacyItemStack(message: ByteArray): ItemStack {
+        val buf = registryBuf(message)
+        return try {
+            val stack = LegacyItemStackCodec.read(buf)
+            require(!buf.isReadable) { "Trailing 1.21.10 item data" }
+            stack
+        } finally {
+            buf.release()
+        }
+    }
+
+    private fun readLegacyReiItemStack(message: ByteArray): ItemStack {
+        val buf = registryBuf(message)
+        return try {
+            val stack = LegacyReiCheatCodec.read(buf)
+            require(!buf.isReadable) { "Trailing REI item data" }
+            stack
         } finally {
             buf.release()
         }

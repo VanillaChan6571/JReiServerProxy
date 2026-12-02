@@ -6,9 +6,8 @@ plugins {
 }
 
 group = "gg.nekohosting.vanilla"
-// Tracks the Minecraft version this is built against: the first two components are Mojang's,
-// the third is the plugin revision for that version. The jar only loads on the matching server.
-version = "26.2.1"
+// Release version; the compile-time server dependency is declared separately below.
+version = "26.3.0"
 
 repositories {
     mavenCentral()
@@ -20,7 +19,7 @@ repositories {
 dependencies {
     // Mojang-mapped Paper server. The recipe payloads JEI and REI read are NMS-encoded, so this
     // plugin needs the server internals, not just the Bukkit API.
-    paperweight.paperDevBundle("26.2.build.121-stable")
+    paperweight.paperDevBundle("26.3.build.272-stable")
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8")
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -34,6 +33,14 @@ kotlin {
 }
 
 tasks {
+    jar {
+        archiveClassifier.set("plain")
+    }
+
+    shadowJar {
+        archiveClassifier.set("")
+    }
+
     test {
         useJUnitPlatform()
     }
@@ -43,7 +50,7 @@ tasks {
     }
 
     runServer {
-        minecraftVersion("26.2")
+        minecraftVersion("26.3")
     }
 
     processResources {

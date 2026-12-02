@@ -20,12 +20,23 @@ enum class RecipeBookMode {
     }
 }
 
+/** Where the original client protocol version must come from before recipe sync. */
+enum class ClientProtocolMode {
+    AUTO, DIRECT, PROXY;
+
+    companion object {
+        fun parse(raw: String?): ClientProtocolMode =
+            entries.firstOrNull { it.name == raw?.trim()?.uppercase(Locale.ROOT) } ?: AUTO
+    }
+}
+
 /** An immutable snapshot of `config.yml`, re-read on `/jeiproxy reload`. */
 data class PluginConfig(
     val language: String,
     val syncEnabled: Boolean,
     val syncOnJoin: Boolean,
     val syncOnDatapackReload: Boolean,
+    val clientProtocolMode: ClientProtocolMode,
     val recipeBookMode: RecipeBookMode,
     val triggerRecipeUpdate: Boolean,
     val notifyPlayer: Boolean,
@@ -44,6 +55,7 @@ data class PluginConfig(
             syncEnabled = config.getBoolean("recipe-sync.enabled", true),
             syncOnJoin = config.getBoolean("recipe-sync.on-join", true),
             syncOnDatapackReload = config.getBoolean("recipe-sync.on-datapack-reload", true),
+            clientProtocolMode = ClientProtocolMode.parse(config.getString("recipe-sync.client-protocol-mode")),
             recipeBookMode = RecipeBookMode.parse(config.getString("recipe-sync.recipe-book")),
             triggerRecipeUpdate = config.getBoolean("recipe-sync.trigger-recipe-update", true),
             notifyPlayer = config.getBoolean("recipe-sync.notify-player", true),

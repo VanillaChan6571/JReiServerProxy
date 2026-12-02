@@ -30,6 +30,9 @@ class PlayerConnectionListener(private val plugin: JReiProxyServer) : Listener {
     @EventHandler
     fun onRegisterChannel(event: PlayerRegisterChannelEvent) {
         if (!isViewerChannel(event.channel)) return
+        // The early proxy-version pass can send loader recipes before REI announces that it
+        // accepts display sync. Let the delayed pass fill those displays in once registered.
+        if (event.channel == Channels.Rei.SYNC_DISPLAYS) synced.remove(event.player.uniqueId)
         scheduleSync(event.player, CHANNEL_SETTLE_TICKS)
     }
 
@@ -42,6 +45,7 @@ class PlayerConnectionListener(private val plugin: JReiProxyServer) : Listener {
     fun onQuit(event: PlayerQuitEvent) {
         synced.remove(event.player.uniqueId)
         scheduled.remove(event.player.uniqueId)
+        plugin.clientProtocolGate.forget(event.player)
         plugin.packetListener.onPlayerQuit(event.player)
         plugin.playerResyncCommand.forget(event.player)
     }
@@ -62,6 +66,13 @@ class PlayerConnectionListener(private val plugin: JReiProxyServer) : Listener {
         synced.remove(player.uniqueId)
     }
 
+    /** A proxy's version message may arrive after the join fallback tried and skipped sync. */
+    fun onProxyProtocolAvailable(player: Player) {
+        // NeoForge does not register its recipe channel in play. Send as soon as ViaVersion
+        // reports the original protocol, before JEI builds its initial recipe registry.
+        player.scheduler.run(plugin, { attemptSync(player) }, null)
+    }
+
     private fun scheduleSync(player: Player, delayTicks: Long) {
         if (!plugin.pluginConfig.syncEnabled || !plugin.pluginConfig.syncOnJoin) return
 
@@ -75,13 +86,18 @@ class PlayerConnectionListener(private val plugin: JReiProxyServer) : Listener {
             plugin,
             {
                 scheduled.remove(id)
-                if (player.isOnline && id !in synced && plugin.recipeSyncService.sync(player).sentAnything) {
-                    synced.add(id)
-                }
+                attemptSync(player)
             },
             { scheduled.remove(id) },
             delayTicks,
         )
+    }
+
+    private fun attemptSync(player: Player) {
+        val id = player.uniqueId
+        if (player.isOnline && id !in synced && plugin.recipeSyncService.sync(player).sentAnything) {
+            synced.add(id)
+        }
     }
 
     private fun isViewerChannel(channel: String): Boolean =

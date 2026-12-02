@@ -8,6 +8,7 @@ import gg.nekohosting.vanilla.jreiproxyserver.i18n.LocaleManager
 import gg.nekohosting.vanilla.jreiproxyserver.listener.PlayerConnectionListener
 import gg.nekohosting.vanilla.jreiproxyserver.network.Channels
 import gg.nekohosting.vanilla.jreiproxyserver.network.ViewerPacketListener
+import gg.nekohosting.vanilla.jreiproxyserver.recipe.ClientProtocolGate
 import gg.nekohosting.vanilla.jreiproxyserver.recipe.RecipeCache
 import gg.nekohosting.vanilla.jreiproxyserver.recipe.RecipeSyncService
 import net.kyori.adventure.text.Component
@@ -34,6 +35,9 @@ class JReiProxyServer : JavaPlugin() {
     lateinit var recipeSyncService: RecipeSyncService
         private set
 
+    lateinit var clientProtocolGate: ClientProtocolGate
+        private set
+
     lateinit var connectionListener: PlayerConnectionListener
         private set
 
@@ -57,6 +61,7 @@ class JReiProxyServer : JavaPlugin() {
         localeManager = LocaleManager(this)
 
         recipeCache = RecipeCache(logger)
+        clientProtocolGate = ClientProtocolGate(this)
         recipeSyncService = RecipeSyncService(this, recipeCache)
         connectionListener = PlayerConnectionListener(this)
         packetListener = ViewerPacketListener(this)
@@ -198,6 +203,7 @@ class JReiProxyServer : JavaPlugin() {
         for (channel in Channels.Jei.INCOMING + reiChannels) {
             messenger.registerIncomingPluginChannel(this, channel, packetListener)
         }
+        messenger.registerIncomingPluginChannel(this, ClientProtocolGate.PROXY_DETAILS, clientProtocolGate)
         for (channel in Channels.Jei.OUTGOING) {
             messenger.registerOutgoingPluginChannel(this, channel)
         }

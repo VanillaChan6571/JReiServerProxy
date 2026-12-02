@@ -4,6 +4,7 @@ import gg.nekohosting.vanilla.jreiproxyserver.nms.copyBytes
 import gg.nekohosting.vanilla.jreiproxyserver.nms.minecraftServer
 import gg.nekohosting.vanilla.jreiproxyserver.nms.newBuf
 import gg.nekohosting.vanilla.jreiproxyserver.network.rei.ReiDisplaySyncEncoder
+import gg.nekohosting.vanilla.jreiproxyserver.network.rei.LegacyItemStackCodec
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.network.RegistryFriendlyByteBuf
@@ -49,8 +50,11 @@ class RecipeCache(private val logger: Logger) {
         val skippedSerializers: List<String> = emptyList(),
         val skippedRecipeCount: Int = 0,
         val fabricPayload: Payload = EMPTY,
+        val legacyFabricPayload: Payload = EMPTY,
+        val legacyNeoForgePayload: Payload = EMPTY,
         val neoForgePayload: Payload = EMPTY,
         val reiDisplayPayload: ReiDisplaySyncEncoder.Result = EMPTY_REI,
+        val legacyReiDisplayPayload: ReiDisplaySyncEncoder.Result = EMPTY_REI,
         val recipeBookAddPackets: List<Packet<*>> = emptyList(),
         val recipeBookRemovePackets: List<Packet<*>> = emptyList(),
         val recipeBookEntries: Int = 0,
@@ -69,8 +73,11 @@ class RecipeCache(private val logger: Logger) {
     val skippedRecipeCount: Int get() = snapshot.skippedRecipeCount
 
     val fabricPayload: Payload get() = snapshot.fabricPayload
+    val legacyFabricPayload: Payload get() = snapshot.legacyFabricPayload
+    val legacyNeoForgePayload: Payload get() = snapshot.legacyNeoForgePayload
     val neoForgePayload: Payload get() = snapshot.neoForgePayload
     val reiDisplayPayload: ReiDisplaySyncEncoder.Result get() = snapshot.reiDisplayPayload
+    val legacyReiDisplayPayload: ReiDisplaySyncEncoder.Result get() = snapshot.legacyReiDisplayPayload
 
     val recipeBookAddPackets: List<Packet<*>> get() = snapshot.recipeBookAddPackets
     val recipeBookRemovePackets: List<Packet<*>> get() = snapshot.recipeBookRemovePackets
@@ -104,7 +111,11 @@ class RecipeCache(private val logger: Logger) {
         val fabric = buildFabricPayload(kept, registries)
         // Let Minecraft construct the context: the builder API changed in 26.3.
         val slotContext = SlotDisplayContext.fromLevel(server.overworld())
+        val legacyFabric = LegacyFabricRecipeEncoder(registries, slotContext).encode(kept)
         val reiDisplays = ReiDisplaySyncEncoder(registries, logger, slotContext).encode(kept)
+        val legacyReiDisplays = ReiDisplaySyncEncoder(
+            registries, logger, slotContext, LegacyItemStackCodec::write,
+        ).encode(kept)
         val recipeBook = buildRecipeBookPackets(kept, registries, stripCraftingRequirements)
 
         snapshot = Snapshot(
@@ -114,8 +125,11 @@ class RecipeCache(private val logger: Logger) {
             skippedSerializers = fabric.skippedSerializers,
             skippedRecipeCount = fabric.skippedRecipes,
             fabricPayload = fabric.payload,
+            legacyFabricPayload = legacyFabric.payload,
+            legacyNeoForgePayload = legacyFabric.neoForgePayload,
             neoForgePayload = buildNeoForgePayload(kept, registries),
             reiDisplayPayload = reiDisplays,
+            legacyReiDisplayPayload = legacyReiDisplays,
             recipeBookAddPackets = recipeBook.add,
             recipeBookRemovePackets = recipeBook.remove,
             recipeBookEntries = recipeBook.entries,
