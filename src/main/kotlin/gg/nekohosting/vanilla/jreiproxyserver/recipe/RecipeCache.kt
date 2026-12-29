@@ -89,7 +89,11 @@ class RecipeCache(private val logger: Logger) {
      * Runs on the server's main or global region thread: it touches the recipe manager and the
      * registries. The result is published as a single snapshot when everything is encoded.
      */
-    fun rebuild(blacklist: Set<String>, stripCraftingRequirements: Boolean = false) {
+    fun rebuild(
+        blacklist: Set<String>,
+        stripCraftingRequirements: Boolean = false,
+        encodeReiDisplays: Boolean = true,
+    ) {
         val server = minecraftServer
         val recipeManager = server.recipeManager
         val registries = server.registryAccess()
@@ -112,10 +116,18 @@ class RecipeCache(private val logger: Logger) {
         // Let Minecraft construct the context: the builder API changed in 26.3.
         val slotContext = SlotDisplayContext.fromLevel(server.overworld())
         val legacyFabric = LegacyFabricRecipeEncoder(registries, slotContext).encode(kept)
-        val reiDisplays = ReiDisplaySyncEncoder(registries, logger, slotContext).encode(kept)
-        val legacyReiDisplays = ReiDisplaySyncEncoder(
-            registries, logger, slotContext, LegacyItemStackCodec::write,
-        ).encode(kept)
+        val reiDisplays = if (encodeReiDisplays) {
+            ReiDisplaySyncEncoder(registries, logger, slotContext).encode(kept)
+        } else {
+            EMPTY_REI
+        }
+        val legacyReiDisplays = if (encodeReiDisplays) {
+            ReiDisplaySyncEncoder(
+                registries, logger, slotContext, LegacyItemStackCodec::write,
+            ).encode(kept)
+        } else {
+            EMPTY_REI
+        }
         val recipeBook = buildRecipeBookPackets(kept, registries, stripCraftingRequirements)
 
         snapshot = Snapshot(

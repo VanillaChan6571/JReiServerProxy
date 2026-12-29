@@ -57,15 +57,13 @@ class ReiDisplaySyncEncoder(
         val skippedTypes = LinkedHashSet<String>()
         var skipped = 0
 
+        val convertFailures = ReiFailureSummary()
         for (holder in holders) {
             for (display in holder.value().display()) {
                 val converted = try {
                     convert(holder, display)
                 } catch (e: Exception) {
-                    logger.warning(
-                        "Failed to convert ${holder.id().identifier()} to an REI display: " +
-                            "${e.javaClass.simpleName}: ${e.message ?: ""}"
-                    )
+                    convertFailures.record(holder.id().identifier().toString(), e)
                     emptyList()
                 }
 
@@ -77,8 +75,14 @@ class ReiDisplaySyncEncoder(
                 }
             }
         }
+        convertFailures.format(
+            singleFormatter = { sample -> "Failed to convert ${sample.context} to an REI display: ${sample.detail}" },
+            summaryPrefix = "Failed to convert",
+            summaryNoun = "recipe(s) to REI displays",
+        )?.let(logger::warning)
 
         val encoded = ArrayList<Pair<String, ByteArray>>(displays.size)
+        val encodeFailures = ReiFailureSummary()
         for (display in displays) {
             val content = registries.newBuf()
             try {
@@ -88,14 +92,16 @@ class ReiDisplaySyncEncoder(
             } catch (e: Exception) {
                 skipped++
                 skippedTypes.add(display.serializerId)
-                logger.warning(
-                    "Failed to encode REI display ${display.serializerId}: " +
-                        "${e.javaClass.simpleName}: ${e.message ?: ""}"
-                )
+                encodeFailures.record(display.serializerId, e)
             } finally {
                 content.release()
             }
         }
+        encodeFailures.format(
+            singleFormatter = { sample -> "Failed to encode REI display ${sample.context}: ${sample.detail}" },
+            summaryPrefix = "Failed to encode",
+            summaryNoun = "REI display(s)",
+        )?.let(logger::warning)
 
         val packet = registries.newBuf()
         try {
@@ -323,4 +329,64 @@ private fun writeReiIngredients(
 private fun writeOptionalIdentifier(buf: RegistryFriendlyByteBuf, identifier: Identifier) {
     buf.writeBoolean(true)
     Identifier.STREAM_CODEC.encode(buf, identifier)
+}
+
+/** Aggregates per-display conversion/encoding warnings so legacy fallbacks do not flood startup logs. */
+internal class ReiFailureSummary(private val maxSamples: Int = 5) {
+    internal data class Sample(val context: String, val errorType: String, val message: String) {
+        val detail: String get() = "$errorType: $message"
+    }
+
+    var total: Int = 0
+        private set
+    private val countsByReason = LinkedHashMap<String, Int>()
+    private val samples = LinkedHashMap<String, Sample>()
+    private var firstSample: Sample? = null
+
+    fun record(context: String, error: Throwable) {
+        record(context, error.javaClass.simpleName, error.message ?: "")
+    }
+
+    internal fun record(context: String, errorType: String, message: String) {
+        total++
+        val sample = Sample(context, errorType, message)
+        if (firstSample == null) firstSample = sample
+        val reason = normalizeFailureReason(errorType, message)
+        countsByReason[reason] = (countsByReason[reason] ?: 0) + 1
+        if (samples.size < maxSamples) {
+            samples.putIfAbsent("$context|$reason|$message", sample)
+        }
+    }
+
+    fun format(
+        singleFormatter: (Sample) -> String,
+        summaryPrefix: String,
+        summaryNoun: String,
+    ): String? {
+        if (total == 0) return null
+        if (total == 1) return singleFormatter(firstSample!!)
+        val breakdown = countsByReason.entries
+            .sortedByDescending { it.value }
+            .joinToString(", ") { (reason, count) -> "$reason ($count)" }
+        val sampleText = samples.values.joinToString(", ") { "${it.context}: ${it.detail}" }
+        val remaining = total - samples.size
+        val suffix = if (remaining > 0) ", ... (+$remaining more)" else ""
+        return "$summaryPrefix $total $summaryNoun [$breakdown]; samples: $sampleText$suffix"
+    }
+
+    companion object {
+        private const val COMPONENT_TRANSLATION_PREFIX = "1.21.10 component translation unavailable for "
+        private const val NO_ITEM_ID_PREFIX = "No 1.21.10 item ID for "
+
+        internal fun normalizeFailureReason(errorType: String, message: String): String {
+            val normalized = when {
+                message.startsWith(COMPONENT_TRANSLATION_PREFIX) ->
+                    COMPONENT_TRANSLATION_PREFIX.removeSuffix(" for ")
+                message.startsWith(NO_ITEM_ID_PREFIX) ->
+                    NO_ITEM_ID_PREFIX.removeSuffix(" for ")
+                else -> message
+            }
+            return if (normalized.isEmpty()) errorType else "$errorType: $normalized"
+        }
+    }
 }
