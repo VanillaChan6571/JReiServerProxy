@@ -125,7 +125,12 @@ class JReiProxyServer : JavaPlugin() {
 
     /** Re-reads and re-encodes the server's recipes. Cheap enough to run on a reload, not per join. */
     fun rebuildRecipeCache() {
-        recipeCache.rebuild(pluginConfig.recipeBlacklist, pluginConfig.stripCraftingRequirements)
+        val encodeReiDisplays = pluginConfig.syncEnabled && pluginConfig.reiCheatChannels
+        recipeCache.rebuild(
+            pluginConfig.recipeBlacklist,
+            pluginConfig.stripCraftingRequirements,
+            encodeReiDisplays = encodeReiDisplays,
+        )
 
         console("plugin.cached-recipes", recipeCache.recipeCount, recipeCache.blacklistedCount)
         recipeCache.countsByType.forEach { (type, count) ->
@@ -145,18 +150,20 @@ class JReiProxyServer : JavaPlugin() {
                 recipeCache.skippedSerializers.joinToString(", "),
             )
         }
-        console(
-            "plugin.rei-display-payload",
-            recipeCache.reiDisplayPayload.displays,
-            recipeCache.reiDisplayPayload.kilobytes,
-            recipeCache.reiDisplayPayload.serializers,
-        )
-        if (recipeCache.reiDisplayPayload.skippedDisplays > 0) {
-            warn(
-                "plugin.skipped-rei-displays",
-                recipeCache.reiDisplayPayload.skippedDisplays,
-                recipeCache.reiDisplayPayload.skippedTypes.joinToString(", "),
+        if (encodeReiDisplays) {
+            console(
+                "plugin.rei-display-payload",
+                recipeCache.reiDisplayPayload.displays,
+                recipeCache.reiDisplayPayload.kilobytes,
+                recipeCache.reiDisplayPayload.serializers,
             )
+            if (recipeCache.reiDisplayPayload.skippedDisplays > 0) {
+                warn(
+                    "plugin.skipped-rei-displays",
+                    recipeCache.reiDisplayPayload.skippedDisplays,
+                    recipeCache.reiDisplayPayload.skippedTypes.joinToString(", "),
+                )
+            }
         }
 
         // Completeness can change after a datapack reload, so keep the advertised cheat channels
